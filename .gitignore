@@ -4,6 +4,7 @@ local.properties
 *.apk
 *.xci
 *.nsp
+*.nup
 *.keys
 .idea/
 *.iml

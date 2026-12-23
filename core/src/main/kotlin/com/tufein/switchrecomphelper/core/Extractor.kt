@@ -3,6 +3,7 @@ package com.tufein.switchrecomphelper.core
 import com.tufein.switchrecomphelper.core.fs.Nca
 import com.tufein.switchrecomphelper.core.fs.NcaSection
 import com.tufein.switchrecomphelper.core.fs.Nso
+import com.tufein.switchrecomphelper.core.fs.Nup
 import com.tufein.switchrecomphelper.core.fs.Ticket
 import com.tufein.switchrecomphelper.core.fs.PartitionFs
 import com.tufein.switchrecomphelper.core.fs.RomFs
@@ -80,9 +81,9 @@ class SwitchExtractor(private val keys: KeySet) {
     private class Title(val base: ProgramFile, val update: ProgramFile?)
 
     /**
-     * Extracts ExeFS and RomFS of every Program NCA/NCZ in an XCI (secure and update partitions), NSP or NSZ.
-     * Update NCAs are applied to their base game when the base is in the same input.
-     * The container type is detected from the file contents, not the extension.
+     * Extracts ExeFS and RomFS of every Program NCA/NCZ in an XCI (secure and update partitions), NSP or NSZ,
+     * or of every package in a NUP (NX Package). Updates in XCI/NSP/NSZ are applied to their base game when
+     * the base is in the same input. The container type is detected from the file contents, not the extension.
      */
     fun extract(
         xciSource: RandomAccessSource,
@@ -91,6 +92,7 @@ class SwitchExtractor(private val keys: KeySet) {
         listener: ProgressListener = object : ProgressListener {},
     ): ExtractionResult {
         if (!options.exeFs && !options.romFs) throw SwitchFormatException("Select ExeFS and/or RomFS")
+        if (Nup.isNup(xciSource)) return extractNup(xciSource, sink, options, listener)
         if (!keys.hasHeaderKey) throw SwitchFormatException("prod.keys has no usable header_key")
 
         listener.status("Reading file")
@@ -141,24 +143,12 @@ class SwitchExtractor(private val keys: KeySet) {
                 if (exe != null) {
                     val (exeFile, exeSection, exeFs) = exe
                     for (f in exeFs.entries) {
-                        val name = safeName(f.name)
-                        val src = exeFs.open(f)
-                        val info = ExeFsFileInfo(name, f.size).also { exeInfos.add(it) }
-                        planned.add(Planned("$folder/exefs/$name", DigestingSource(src) { info.sha256 = it }, exeFile.group, exeSection.start, f.offset))
+                        val added = planExeFsEntry(
+                            folder, f.name, exeFs.open(f), exeFile.group, exeSection.start, f.offset,
+                            exeInfos, planned, options, listener,
+                        )
                         exeCount++
-                        if (!options.uncompressedNso || !Nso.isNso(src)) continue
-                        val header = try {
-                            Nso.parseHeader(src, "ExeFS '$name'")
-                        } catch (e: SwitchFormatException) {
-                            listener.status("Not decompressing $name: ${e.message}")
-                            continue
-                        }
-                        val path = "exefs_uncompressed/$name"
-                        val nso = NsoInfo(header.buildIdHex, path, header.uncompressedFileSize)
-                        info.nso = nso
-                        // Same sort key as the original: read right after it, while that part of the dump is still warm.
-                        planned.add(Planned("$folder/$path", UncompressedNsoSource(src, header, "ExeFS '$name'", nso), exeFile.group, exeSection.start, f.offset))
-                        nsoCount++
+                        if (added > 1) nsoCount++
                     }
                 }
             }
@@ -204,6 +194,139 @@ class SwitchExtractor(private val keys: KeySet) {
             sink.create(path).use { it.write(text.toByteArray(Charsets.UTF_8)) }
         }
         return ExtractionResult(titleResults, planned.size + manifests.size, total)
+    }
+
+    /** Plans one ExeFS entry and, when enabled and it is an NSO, its uncompressed copy. Returns how many files were planned. */
+    private fun planExeFsEntry(
+        folder: String,
+        name: String,
+        src: RandomAccessSource,
+        group: Int,
+        sectionStart: Long,
+        offset: Long,
+        exeInfos: MutableList<ExeFsFileInfo>,
+        planned: MutableList<Planned>,
+        options: ExtractOptions,
+        listener: ProgressListener,
+    ): Int {
+        val safe = safePath(name)
+        val info = ExeFsFileInfo(safe, src.size).also { exeInfos.add(it) }
+        planned.add(Planned("$folder/exefs/$safe", DigestingSource(src) { info.sha256 = it }, group, sectionStart, offset))
+        if (!options.uncompressedNso || !Nso.isNso(src)) return 1
+        val header = try {
+            Nso.parseHeader(src, "ExeFS '$safe'")
+        } catch (e: SwitchFormatException) {
+            listener.status("Not decompressing $safe: ${e.message}")
+            return 1
+        }
+        val path = "exefs_uncompressed/$safe"
+        val nso = NsoInfo(header.buildIdHex, path, header.uncompressedFileSize)
+        info.nso = nso
+        // Same sort key as the original: read right after it, while that part of the dump is still warm.
+        planned.add(Planned("$folder/$path", UncompressedNsoSource(src, header, "ExeFS '$safe'", nso), group, sectionStart, offset))
+        return 2
+    }
+
+    /** Extracts every package of a NUP (NX Package): loose ExeFS/RomFS trees, no keys needed. */
+    private fun extractNup(
+        source: RandomAccessSource,
+        sink: OutputSink,
+        options: ExtractOptions,
+        listener: ProgressListener,
+    ): ExtractionResult {
+        listener.status("Reading NUP")
+        val nup = Nup.parse(source)
+        val planned = ArrayList<Planned>()
+        val titleResults = ArrayList<TitleResult>()
+        val manifestBuilders = ArrayList<() -> Pair<String, String>>()
+        val usedFolders = HashSet<String>()
+        val baseIds = nup.packages.filter { it.kind == 0 }.mapTo(HashSet()) { it.titleId }
+        val addonIds = nup.packages.filter { it.kind == 2 }.mapTo(HashSet()) { it.titleId }
+
+        for (pkg in nup.packages) {
+            if (listener.cancelled) throw ExtractionCancelledException()
+            val folder = uniqueFolder(pkg.titleId, pkg.kindName, pkg.version, usedFolders)
+            listener.status("Package ${pkg.index + 1}/${nup.packages.size} $folder (${pkg.kindName} ${pkg.versionName})")
+            if (pkg.flags and 1 != 0) {
+                listener.status("Note: $folder is a standalone update; extracting it as-is")
+            } else if (pkg.kind == 1 && pkg.titleId !in baseIds && (pkg.titleId and UPDATE_BIT.inv()) !in baseIds) {
+                listener.status("Note: update $folder has no base game in this NUP; extracting it as-is")
+            } else if (pkg.kind == 3 && pkg.titleId !in addonIds && (pkg.titleId and UPDATE_BIT.inv()) !in addonIds) {
+                listener.status("Note: add-on update $folder has no add-on in this NUP; extracting it as-is")
+            }
+
+            var exeCount = 0
+            var romCount = 0
+            var nsoCount = 0
+            val exeInfos = ArrayList<ExeFsFileInfo>()
+
+            if (options.exeFs && pkg.hasExeFs) {
+                for (m in nup.list(pkg.exefsDir)) {
+                    if (listener.cancelled) throw ExtractionCancelledException()
+                    val added = planExeFsEntry(
+                        folder, m.path, nup.open(m, options.verifyHashes), pkg.index, 0L, m.extentOffset,
+                        exeInfos, planned, options, listener,
+                    )
+                    exeCount++
+                    if (added > 1) nsoCount++
+                }
+            }
+            if (options.romFs && pkg.hasRomFs) {
+                for (m in nup.list(pkg.romfsDir)) {
+                    if (listener.cancelled) throw ExtractionCancelledException()
+                    val safe = safePath(m.path)
+                    planned.add(Planned("$folder/romfs/$safe", nup.open(m, options.verifyHashes), pkg.index, 0L, m.extentOffset))
+                    romCount++
+                }
+            }
+
+            titleResults.add(TitleResult(pkg.titleId, folder, exeCount, romCount, nsoCount, updateApplied = false))
+            if (options.recompInfo && exeInfos.isNotEmpty()) {
+                val sourceName = "NUP package ${pkg.index + 1} (${pkg.kindName} ${pkg.versionName})"
+                manifestBuilders.add { "$folder/${RecompInfo.FILE_NAME}" to RecompInfo.toml(pkg.titleId, sourceName, exeInfos) }
+            }
+        }
+        if (titleResults.sumOf { it.exeFsFiles + it.romFsFiles } == 0) {
+            throw SwitchFormatException("NUP packages contain no ExeFS or RomFS files to extract")
+        }
+        val seenPaths = HashSet<String>()
+        for (p in planned) {
+            if (!seenPaths.add(p.path)) throw SwitchFormatException("NUP packages would write the same output path '${p.path}' twice")
+        }
+        // Read in package order and extent order: required for forward-only zstd streams.
+        planned.sortWith(compareBy<Planned>({ it.group }, { it.sectionStart }, { it.offset }))
+
+        val total = planned.sumOf { it.data.size }
+        listener.progress(0, total)
+        Pipeline(sink, planned.map { it.path }).use { pipeline ->
+            pipeline.run(
+                sources = planned.map { it.data },
+                cancelled = { listener.cancelled },
+                onFile = { i -> listener.status("(${i + 1}/${planned.size}) ${planned[i].path}") },
+                onProgress = { written -> listener.progress(written, total) },
+            )
+        }
+        val manifests = manifestBuilders.map { it() }
+        for ((path, text) in manifests) {
+            listener.status("Writing $path")
+            sink.create(path).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        }
+        return ExtractionResult(titleResults, planned.size + manifests.size, total)
+    }
+
+    private fun uniqueFolder(titleId: Long, kindName: String, version: Int, used: MutableSet<String>): String {
+        val id = "%016x".format(titleId)
+        if (used.add(id)) return id
+        val base = "${id}_${kindName}"
+        if (used.add(base)) return base
+        val versioned = "${base}_v${java.lang.Integer.toHexString(version)}"
+        if (used.add(versioned)) return versioned
+        var n = 2
+        while (true) {
+            val candidate = "${versioned}_$n"
+            if (used.add(candidate)) return candidate
+            n++
+        }
     }
 
     /**

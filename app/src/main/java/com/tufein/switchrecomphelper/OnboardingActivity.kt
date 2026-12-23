@@ -85,7 +85,7 @@ class OnboardingActivity : AppCompatActivity() {
         private const val KEY_VERSION = "onboarding_version"
 
         /** Bump when the guide gets content every user should see once more (also shown again after an update). */
-        private const val VERSION = 2
+        private const val VERSION = 3
 
         fun seen(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_VERSION, 0) >= VERSION
         fun markSeen(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt(KEY_VERSION, VERSION) }

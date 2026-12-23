@@ -115,7 +115,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val k = keys
         val xci = s.xciUri
         val out = s.outUri
-        if (k == null || xci == null || out == null) {
+        val isNup = s.xciName?.endsWith(".nup", ignoreCase = true) == true
+        if (xci == null || out == null || (!isNup && k == null)) {
             _state.update { it.copy(message = getString(R.string.need_all), isError = true) }
             return
         }
@@ -186,7 +187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     FileChannelSource(stream.channel, stream).use { source ->
                         val sink = SafSink(resolver, out, folder)
                         val options = ExtractOptions(exeFs, romFs, verifyHashes = verifyHashes)
-                        val result = SwitchExtractor(k).extract(source, sink, options, listener)
+                        val result = SwitchExtractor(k ?: KeySet.parse("")).extract(source, sink, options, listener)
                         val titleLines = result.titles.joinToString("\n") {
                             getString(R.string.title_line, it.folder, it.exeFsFiles, it.romFsFiles, it.uncompressedNsoFiles) +
                                 if (it.updateApplied) " " + getString(R.string.title_update) else ""

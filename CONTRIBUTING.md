@@ -7,7 +7,7 @@ met het Storage Access Framework.
 ## Oriëntatie
 
 - `core/src/main/kotlin/.../fs/` — `Xci.kt` en `Containers.kt` (partities en containers), `Nca.kt`
-  (header, secties, titelsleutels), `Ncz.kt` (compressie) en `Ticket.kt`.
+  (header, secties, titelsleutels), `Ncz.kt` (compressie), `Nup.kt` (NX Package) en `Ticket.kt`.
 - `core/src/main/kotlin/.../Extractor.kt` — van dump naar mappen, met `safeName`/`safePath`
   (regels 347-353) voor namen uit de ROM en `closeLeftovers` voor afgebroken runs; ernaast
   `KeySet.kt`, `crypto/` (`Aes.kt`) en `io/` (`RandomAccessSource.kt`).
@@ -24,7 +24,7 @@ met het Storage Access Framework.
 ## Testen en bouwen
 
 ```sh
-./gradlew :core:test          # synthetische XCI/NSP/NSZ-cases + IEEE 1619 XTS-vector
+./gradlew :core:test          # synthetische XCI/NSP/NSZ/NUP-cases + IEEE 1619 XTS-vector
 ./gradlew :app:assembleDebug
 ```
 

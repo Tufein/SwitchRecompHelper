@@ -1,12 +1,12 @@
 # SwitchRecompHelper
 
-Android-app die een XCI-dump van je **eigen** Switch-cartridge uitpakt naar **ExeFS** en **RomFS**
+Android-app die een dump van je **eigen** Switch (XCI, NSP, NSZ of NUP) uitpakt naar **ExeFS** en **RomFS**
 (bijvoorbeeld als input voor static recompilation).
 
 ## Gebruik
 1. Installeer de APK (`./gradlew :app:assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`).
-2. Kies je `prod.keys` (van je eigen console, bv. met Lockpick_RCM). De app bevat **geen** sleutels en bewaart ze alleen in app-privé opslag.
-3. Kies de `.xci`-dump en een uitvoermap (Storage Access Framework, geen opslagrechten nodig).
+2. Kies je `prod.keys` (van je eigen console, bv. met Lockpick_RCM). De app bevat **geen** sleutels en bewaart ze alleen in app-privé opslag. Voor een `.nup` (NX Package) heb je geen sleutels nodig.
+3. Kies de dump (XCI, NSP, NSZ of `.nup`) en een uitvoermap (Storage Access Framework, geen opslagrechten nodig).
 4. Uitpakken. Resultaat:
 
 ```
@@ -16,6 +16,10 @@ Android-app die een XCI-dump van je **eigen** Switch-cartridge uitpakt naar **Ex
     romfs/                gamedata
     recomp_info.toml      title-ID, build-ID's en SHA-256 van de ExeFS-bestanden
 ```
+
+## Nieuw in 0.7.0
+- **NUP-ondersteuning**: een `.nup`-bestand (NX Package) wordt aan de inhoud herkend, ongeacht de extensie. Het is een onversleutelde container met basegame, update en/of DLC als losse ExeFS/RomFS-bomen. Elk pakket krijgt zijn eigen map (`<programId>/`, bij botsing met een achtervoegsel), met dezelfde keuzes als bij XCI/NSP/NSZ (ExeFS/RomFS, ongecomprimeerde NSO's, hashcontrole). Er zijn **geen sleutels** nodig en er wordt niets geïnstalleerd; de SHA-256 van elk bestand wordt standaard gecontroleerd (uit te zetten met "Hashes controleren").
+- NUP-bestanden kunnen raw of met zstd gecomprimeerd zijn; beide worden gestreamd uitgepakt.
 
 ## Nieuw in 0.6.0
 - **Updates worden toegepast** (BKTR-patches): als de update in hetzelfde bestand zit als de basisgame (de update-partitie van een XCI, of een NSP/NSZ met beide), wordt de RomFS van de update op de basisgame toegepast, en de ExeFS van de update vervangt die van de basisgame. Zonder basisgame in het bestand wordt de update overgeslagen met een melding. De uitvoer staat onder de title-ID van de basisgame.
@@ -55,6 +59,7 @@ Android-app die een XCI-dump van je **eigen** Switch-cartridge uitpakt naar **Ex
 
 ## Ondersteund
 - XCI (ook met 0x1000-certificaatblok en de update-partitie), NSP, NSZ, XCZ; HFS0/PFS0, NCA2/NCA3, NCZ, AES-CTR secties, ExeFS, RomFS (IVFC).
+- NUP (NX Package, zonder sleutels): losse ExeFS/RomFS-bomen per pakket, raw en zstd, SHA-256-controle per bestand.
 - Updates (BKTR-patches) op hun basisgame, in hetzelfde bestand. DLC is een eigen titel, zoals in de dump.
 - Hashcontrole van RomFS (IVFC) en ExeFS (HierarchicalSha256); NSO-segmenthashes.
 - Standaard key-area-crypto en titlekeys (uit tickets of `title.keys`-regels). Persoonlijke (console-gebonden) tickets niet.
@@ -64,15 +69,16 @@ Android-app die een XCI-dump van je **eigen** Switch-cartridge uitpakt naar **Ex
 - NCA's met SHA-3-hashes (firmware 14.0+): die secties kunnen alleen zonder hashcontrole uitgepakt worden ("Hashes controleren" uit).
 - Patch-tabellen zo groot dat ze L2-knopen nodig hebben; updates zonder hun basisgame in hetzelfde bestand.
 - Console-gebonden tickets, en hashcontrole van de patch-tabellen zelf (de RomFS die eruit komt is wel gecontroleerd).
+- NUP-pakketten met een andere major-versie dan 1, en de `data/`- en metagegevens in een NUP worden niet uitgepakt (alleen ExeFS en RomFS).
 
 ## Opbouw
 - `core/` – pure Kotlin, geen Android-afhankelijkheden, met unit tests (`./gradlew :core:test`).
 - `app/` – Android UI en SAF-uitvoer.
 
 ## Testen
-De tests gebruiken synthetische XCI/NSP/NSZ-bestanden (met echte zstd-compressie en NSO's met echte LZ4-compressie) met eigen testsleutels (zelfde layout als de parser leest) en de
-IEEE 1619 XTS-testvector. Updates worden gemaakt door een basisgame en een patch te bouwen en die weer te combineren; de bucket-tree- en
-AES-CTR-ex-layout volgt de referentie van Atmosphère. Ze zijn **niet** gevalideerd tegen een echte cartridge-dump of een echte update.
+De tests gebruiken synthetische XCI/NSP/NSZ/NUP-bestanden (met echte zstd-compressie en NSO's met echte LZ4-compressie) met eigen testsleutels (zelfde layout als de parser leest) en de
+IEEE 1619 XTS-testvector. NUP-fixtures hebben geen sleutels. Updates worden gemaakt door een basisgame en een patch te bouwen en die weer te combineren; de bucket-tree- en
+AES-CTR-ex-layout volgt de referentie van Atmosphère. Ze zijn **niet** gevalideerd tegen een echte cartridge-dump, een echte update of een echte NUP.
 
 ## Licentie
 

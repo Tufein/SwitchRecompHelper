@@ -1,14 +1,11 @@
 package com.tufein.switchrecomphelper.core.fs
 
 import com.github.luben.zstd.Zstd
-import com.github.luben.zstd.ZstdInputStream
 import com.tufein.switchrecomphelper.core.SwitchFormatException
 import com.tufein.switchrecomphelper.core.io.RandomAccessSource
 import com.tufein.switchrecomphelper.core.io.readBytes
 import com.tufein.switchrecomphelper.core.io.readFully
 import com.tufein.switchrecomphelper.core.io.slice
-import java.io.BufferedInputStream
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -31,7 +28,7 @@ object Ncz {
         val bodyStart = HEADER_SIZE + 0x10 + count * 0x40
         if (bodyStart + 8 > ncz.size) throw SwitchFormatException("NCZ file is truncated")
         val isBlock = String(ncz.readBytes(bodyStart, 8), Charsets.US_ASCII) == "NCZBLOCK"
-        return if (isBlock) BlockSource(ncz, bodyStart) else StreamSource(ncz.slice(bodyStart, ncz.size - bodyStart), total)
+        return if (isBlock) BlockSource(ncz, bodyStart) else ZstdStreamSource(ncz.slice(bodyStart, ncz.size - bodyStart), total, "NCZ data")
     }
 
     /** Independent zstd blocks: real random access, one block cached. */
@@ -102,66 +99,6 @@ object Ncz {
 
         private companion object {
             const val MAX_BLOCKS = 1 shl 24
-        }
-    }
-
-    /**
-     * One zstd stream: forward-only. A read behind the current position restarts decompression, so callers
-     * should read in increasing order (the extractor sorts its work that way).
-     */
-    private class StreamSource(private val compressed: RandomAccessSource, override val size: Long) : RandomAccessSource {
-        private var stream: InputStream? = null
-        private var pos = 0L
-        private val skipBuf = ByteArray(1 shl 20)
-
-        private class SourceStream(val src: RandomAccessSource) : InputStream() {
-            var p = 0L
-            override fun read(): Int {
-                val b = ByteArray(1)
-                return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xFF
-            }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                val n = src.read(p, b, off, len)
-                if (n <= 0) return -1
-                p += n
-                return n
-            }
-        }
-
-        private fun reopen() {
-            stream?.close()
-            stream = ZstdInputStream(BufferedInputStream(SourceStream(compressed), 1 shl 20))
-            pos = 0
-        }
-
-        @Synchronized
-        override fun read(position: Long, dst: ByteArray, offset: Int, length: Int): Int {
-            if (position < 0 || position >= size) return -1
-            if (stream == null || position < pos) reopen()
-            val s = stream!!
-            try {
-                while (pos < position) {
-                    val n = s.read(skipBuf, 0, minOf(skipBuf.size.toLong(), position - pos).toInt())
-                    if (n <= 0) throw SwitchFormatException("NCZ stream ended early (truncated dump?)")
-                    pos += n
-                }
-                val want = minOf(length.toLong(), size - position).toInt()
-                var done = 0
-                while (done < want) {
-                    val n = s.read(dst, offset + done, want - done)
-                    if (n <= 0) break
-                    done += n
-                    pos += n
-                }
-                if (done == 0) throw SwitchFormatException("NCZ stream ended early (truncated dump?)")
-                return done
-            } catch (e: java.io.IOException) {
-                // zstd reports corrupt/truncated data as an IOException; make it a user-presentable error and force a clean restart
-                stream?.runCatching { close() }
-                stream = null
-                throw SwitchFormatException("NCZ data is corrupt or truncated (${e.message})")
-            }
         }
     }
 }

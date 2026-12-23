@@ -40,5 +40,5 @@ jobs:
           files: SwitchRecompHelper-${{ env.RELEASE_NAME }}.apk
           generate_release_notes: true
           body: |
-            Debug-gesigneerde APK om te testen (Android 8.0+). Je hebt je eigen `prod.keys` en een eigen XCI-dump nodig; de app bevat geen sleutels of spelbestanden.
+            Debug-gesigneerde APK om te testen (Android 8.0+). Je hebt je eigen `prod.keys` en een eigen dump nodig voor XCI/NSP/NSZ; een `.nup`-pakket (NX Package) werkt zonder sleutels. De app bevat geen sleutels of spelbestanden.
             Nog niet getest met een echte cartridge-dump: meld fouten met de foutmelding uit de app.
