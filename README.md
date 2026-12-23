@@ -17,6 +17,9 @@ Android-app die een dump van je **eigen** Switch (XCI, NSP, NSZ of NUP) uitpakt 
     recomp_info.toml      title-ID, build-ID's en SHA-256 van de ExeFS-bestanden
 ```
 
+## Nieuw in 0.8.2
+- Fix: echte NUP-bestanden faalden met "NUP entry name lies outside the string pool" en bleven op "Reading NUP" staan. De root-map van een echte NUP heeft een lege naam (lengte 0) en lege bestanden een extent-offset van 0; allebei werden ten onrechte afgewezen en worden nu volgens de spec gelezen. Ook naam-offsets die TOC-relatief in plaats van pool-relatief zijn weggeschreven, worden geaccepteerd, en een gedeelde submap (dezelfde map onder twee ouders) veroorzaakt geen valse lusmelding meer.
+
 ## Nieuw in 0.8.1
 - Fix: NUP-uitpakken crashte op Android <15 (een ByteBuffer-aanroep die pas vanaf API 35 bestaat) en kon bij veel gecomprimeerde bestanden uit het geheugen lopen. Beide zijn verholpen.
 

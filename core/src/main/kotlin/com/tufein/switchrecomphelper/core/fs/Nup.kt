@@ -87,13 +87,20 @@ class Nup private constructor(
             throw SwitchFormatException("NUP directory index $dirIndex is out of range")
         }
         val result = ArrayList<NupMember>()
-        val visited = HashSet<Int>()
+        // A directory node may be shared by several parents (deduped subtrees in real
+        // files), so only a directory that is its own ancestor is a loop.
+        val onPath = HashSet<Int>()
+        // Stack entries are (dir, prefix) to enter, or (-1 - dir, "") exit markers.
         val stack = ArrayDeque<Pair<Int, String>>()
         stack.addLast(dirIndex to "")
         while (stack.isNotEmpty()) {
             val (d, prefix) = stack.removeLast()
-            if (!visited.add(d)) throw SwitchFormatException("NUP directory loop detected")
-            val dir = dirs[d]
+            if (d < 0) {
+                onPath.remove(-1 - d)
+                continue
+            }
+            if (!onPath.add(d)) throw SwitchFormatException("NUP directory loop detected")
+            stack.addLast((-1 - d) to "")
             val childIds = dirChildren[d]
             // Push in reverse so the traversal visits children in their TOC order.
             for (k in childIds.indices.reversed()) {
@@ -271,11 +278,23 @@ class Nup private constructor(
             val childSlots = (childrenBytes / 4).toInt()
 
             fun name(off: Long, len: Long): String {
-                if (off < 0 || len <= 0 || len > Int.MAX_VALUE || off > poolSize || len > poolSize - off) {
+                // SPEC §3.2/§3.4: name_off is a byte offset into the string pool, i.e.
+                // pool-relative (the reference packer/reader and Lichii's writer all
+                // intern names that way). Real files give the root directory an empty
+                // name (len 0), so a zero length is valid here; callers reject empty
+                // file names. As a fallback only, offsets already relative to the TOC
+                // start (poolOff + pool-relative) are accepted when the pool-relative
+                // reading falls outside the pool, so spec files always win.
+                if (len < 0 || len > Int.MAX_VALUE) {
                     throw SwitchFormatException("NUP entry name lies outside the string pool")
                 }
-                val s = String(toc, (poolOff + off).toInt(), len.toInt(), Charsets.UTF_8)
-                if (s.isEmpty() || s == "." || s == ".." || s.any { it == '/' || it == '\\' || it == '\u0000' }) {
+                val start = when {
+                    off in 0..poolSize && len <= poolSize - off -> poolOff + off
+                    off in poolOff..(poolOff + poolSize) && len <= poolOff + poolSize - off -> off
+                    else -> throw SwitchFormatException("NUP entry name lies outside the string pool")
+                }
+                val s = String(toc, start.toInt(), len.toInt(), Charsets.UTF_8)
+                if (s == "." || s == ".." || s.any { it == '/' || it == '\\' || it == '\u0000' }) {
                     throw SwitchFormatException("Refusing unsafe name '${s.filter { it >= ' ' }}' in NUP package")
                 }
                 return s
@@ -360,17 +379,20 @@ class Nup private constructor(
                 for (p in base + 0x42 until base + 0x50) {
                     if (tb.get(p) != 0.toByte()) throw SwitchFormatException("NUP file $i reserved bytes are not zero")
                 }
+                if (n.isEmpty()) throw SwitchFormatException("NUP file record $i has an empty name")
                 if (size < 0 || extentOffset < 0 || extentSize < 0) {
                     throw SwitchFormatException("NUP file '$n' has an invalid size or extent")
                 }
-                if (extentOffset % 16 != 0L) throw SwitchFormatException("NUP file '$n' extent is not 16-byte aligned")
-                if (extentOffset < blobOffset) throw SwitchFormatException("NUP file '$n' extent lies before the blob")
-                if (extentOffset > fileSize || extentSize > fileSize - extentOffset) {
-                    throw SwitchFormatException("NUP file '$n' extent lies outside the file")
-                }
                 if (size == 0L) {
+                    // SPEC §3.6: zero-length files have extent_offset == 0, extent_size
+                    // == 0 and codec == 0; the offset names no blob bytes and is unused.
                     if (extentSize != 0L || codec != 0) throw SwitchFormatException("NUP file '$n' has an invalid empty extent")
                 } else {
+                    if (extentOffset % 16 != 0L) throw SwitchFormatException("NUP file '$n' extent is not 16-byte aligned")
+                    if (extentOffset < blobOffset) throw SwitchFormatException("NUP file '$n' extent lies before the blob")
+                    if (extentOffset > fileSize || extentSize > fileSize - extentOffset) {
+                        throw SwitchFormatException("NUP file '$n' extent lies outside the file")
+                    }
                     if (extentSize == 0L) throw SwitchFormatException("NUP file '$n' has an empty extent")
                     if (codec == 0 && extentSize != size) {
                         throw SwitchFormatException("Raw NUP file '$n' extent size does not match its size")

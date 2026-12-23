@@ -266,6 +266,44 @@ class NupTest {
     }
 
     @Test
+    fun emptyRootDirNameAndTocRelativeNameOffsetsAreAccepted() {
+        // Real producers (reference packer, Lichii) give the root dir an empty name
+        // (len 0); rejecting len 0 was the v0.8.1 real-world failure.
+        val built = TestNup.build(listOf(TestNup.Pkg(baseId, romfs = mapOf("a.txt" to "hello".toByteArray()))))
+        val bb = ByteBuffer.wrap(built.bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0, bb.getInt(built.dirRecordOffsets[0] + 4), "root dir name length")
+        val (sink, _) = extract(built.bytes)
+        assertContentEquals("hello".toByteArray(), sink.bytes("${hex(baseId)}/romfs/a.txt"))
+
+        // Writers that store name offsets relative to the TOC start instead of the
+        // string pool must also read back.
+        val tocRelative = TestNup.build(
+            listOf(TestNup.Pkg(baseId, romfs = mapOf("a.txt" to "hello".toByteArray()))),
+            tocRelativeNames = true,
+        )
+        val (sink2, _) = extract(tocRelative.bytes)
+        assertContentEquals("hello".toByteArray(), sink2.bytes("${hex(baseId)}/romfs/a.txt"))
+    }
+
+    @Test
+    fun sharedSubdirectoryIsListedUnderBothParents() {
+        val exefs = linkedMapOf("a/f.txt" to "shared".toByteArray(), "b/g.txt" to "gee".toByteArray())
+        val built = TestNup.build(listOf(TestNup.Pkg(baseId, exefs = exefs)))
+        val patched = built.bytes.copyOf()
+        val bb = ByteBuffer.wrap(patched).order(ByteOrder.LITTLE_ENDIAN)
+        val exefsIdx = bb.getInt(built.packageRecordOffsets[0] + 0xC)
+        val exefsRec = built.dirRecordOffsets[exefsIdx]
+        val first = bb.getInt(exefsRec + 8)
+        val aIdx = bb.getInt(built.childrenOffset + first * 4)
+        val bIdx = bb.getInt(built.childrenOffset + (first + 1) * 4)
+        val bFirst = bb.getInt(built.dirRecordOffsets[bIdx] + 8)
+        bb.putInt(built.childrenOffset + bFirst * 4, aIdx) // b's child is now directory a (shared, not a cycle)
+        val (sink, _) = extract(built.resign(patched))
+        assertContentEquals("shared".toByteArray(), sink.bytes("${hex(baseId)}/exefs/a/f.txt"))
+        assertContentEquals("shared".toByteArray(), sink.bytes("${hex(baseId)}/exefs/b/a/f.txt"))
+    }
+
+    @Test
     fun cancellationStopsNupExtraction() {
         val built = TestNup.build(listOf(TestNup.Pkg(baseId, romfs = mapOf("a" to "b".toByteArray()))))
         val l = object : ProgressListener {

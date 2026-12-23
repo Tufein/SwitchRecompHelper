@@ -72,13 +72,14 @@ object TestNup {
         return out
     }
 
-    fun build(packages: List<Pkg>, zstd: Boolean = false): Built {
+    fun build(packages: List<Pkg>, zstd: Boolean = false, tocRelativeNames: Boolean = false): Built {
         require(packages.isNotEmpty())
         val roots = ArrayList<DirNode>()
         val exeNodes = ArrayList<DirNode?>()
         val romNodes = ArrayList<DirNode?>()
         for (pkg in packages) {
-            val root = DirNode("root")
+            // Real producers (reference packer, Lichii) give the root dir an empty name.
+            val root = DirNode("")
             var exe: DirNode? = null
             var rom: DirNode? = null
             if (pkg.exefs != null) {
@@ -173,7 +174,8 @@ object TestNup {
             fileSizes[i] = data.size.toLong()
             fileHashes[i] = sha.digest(data)
             if (data.isEmpty()) {
-                fileExtentOffsets[i] = blobOffset
+                // SPEC §3.6: zero-length files carry extent_offset 0 (no blob bytes).
+                fileExtentOffsets[i] = 0
                 fileCodecs[i] = 0
                 continue
             }
@@ -222,16 +224,19 @@ object TestNup {
             tocBuf.putLong(base + 0x20, metaOffsets[i])
             tocBuf.putInt(base + 0x28, metaSizes[i])
         }
+        // Spec name offsets are pool-relative; tocRelativeNames emits the TOC-relative
+        // variant some writers produce, to prove the parser accepts both.
+        fun writtenNameOff(poolRelative: Int): Int = if (tocRelativeNames) (poolOff + poolRelative).toInt() else poolRelative
         for (i in 0 until dirCount) {
             val base = (dirStart + i * 0x18L).toInt()
-            tocBuf.putInt(base, dirNames[i].first)
+            tocBuf.putInt(base, writtenNameOff(dirNames[i].first))
             tocBuf.putInt(base + 4, dirNames[i].second)
             tocBuf.putInt(base + 8, dirFirst[i])
             tocBuf.putInt(base + 0xC, dirChildCount[i])
         }
         for (i in 0 until fileCount) {
             val base = (fileStart + i * 0x50L).toInt()
-            tocBuf.putInt(base, fileNames[i].first)
+            tocBuf.putInt(base, writtenNameOff(fileNames[i].first))
             tocBuf.putInt(base + 4, fileNames[i].second)
             tocBuf.putLong(base + 8, fileSizes[i])
             tocBuf.putLong(base + 0x10, fileExtentOffsets[i])
