@@ -17,7 +17,7 @@ Android-app die een dump van je **eigen** Switch (XCI, NSP, NSZ of NUP) uitpakt 
     recomp_info.toml      title-ID, build-ID's en SHA-256 van de ExeFS-bestanden
 ```
 
-## Nieuw in 0.7.0
+## Nieuw in 0.8.0
 - **NUP-ondersteuning**: een `.nup`-bestand (NX Package) wordt aan de inhoud herkend, ongeacht de extensie. Het is een onversleutelde container met basegame, update en/of DLC als losse ExeFS/RomFS-bomen. Elk pakket krijgt zijn eigen map (`<programId>/`, bij botsing met een achtervoegsel), met dezelfde keuzes als bij XCI/NSP/NSZ (ExeFS/RomFS, ongecomprimeerde NSO's, hashcontrole). Er zijn **geen sleutels** nodig en er wordt niets geïnstalleerd; de SHA-256 van elk bestand wordt standaard gecontroleerd (uit te zetten met "Hashes controleren").
 - NUP-bestanden kunnen raw of met zstd gecomprimeerd zijn; beide worden gestreamd uitgepakt.
 
