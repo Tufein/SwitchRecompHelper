@@ -22,6 +22,8 @@ dependencies {
 }
 
 tasks.test {
+    // 256 MB: catches per-file eager allocations (e.g. the NUP zstd skip-buffer regression) in tests.
+    maxHeapSize = "256m"
     useJUnitPlatform()
     testLogging { events("passed", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

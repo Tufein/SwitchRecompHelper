@@ -1,6 +1,7 @@
 package com.tufein.switchrecomphelper.core
 
 import com.tufein.switchrecomphelper.core.fs.Nso
+import com.tufein.switchrecomphelper.core.fs.Nup
 import com.tufein.switchrecomphelper.core.io.ByteArraySource
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -9,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class NupTest {
@@ -246,6 +248,21 @@ class NupTest {
             extract(ByteArray(0x400), keys = KeySet.parse(""))
         }
         assertTrue("header_key" in e.message!!, e.message)
+    }
+
+    @Test
+    fun nupUsesNoFrameworkMethodsNewerThanMinSdk() {
+        // ByteBuffer.get(int, byte[]) is Android API 35+ (minSdk 26): a NoSuchMethodError there
+        // crashes extraction on Android <15 and is not caught by catch(Exception). JVM tests
+        // cannot catch it (JDK 17 has the method), so scan the emitted bytecode instead.
+        val forbidden = "(I[B)Ljava/nio/ByteBuffer;"
+        for (name in listOf("Nup.class", "Nup\$Companion.class")) {
+            val path = "/com/tufein/switchrecomphelper/core/fs/$name"
+            val bytes = Nup::class.java.getResourceAsStream(path)?.readBytes()
+                ?: error("missing test resource $path")
+            val text = String(bytes, Charsets.ISO_8859_1)
+            assertFalse(text.contains(forbidden), "$name uses ByteBuffer.get(int, byte[]) (API 35+)")
+        }
     }
 
     @Test

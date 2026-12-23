@@ -10,6 +10,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 
+/** Absolute bulk get via position (ByteBuffer.get(int, ByteArray) is API 35+; minSdk is 26). */
+private fun ByteBuffer.bytesAt(index: Int, length: Int): ByteArray {
+    val saved = position()
+    position(index)
+    val out = ByteArray(length)
+    get(out)
+    position(saved)
+    return out
+}
+
 /** One package (base game, update, DLC, …) inside a NX Package (.nup) container. */
 class NupPackage(
     val index: Int,
@@ -183,7 +193,7 @@ class Nup private constructor(
         fun parse(source: RandomAccessSource): Nup {
             if (source.size < SUPERBLOCK_SIZE) throw SwitchFormatException("NUP file is truncated (shorter than its header)")
             val sb = ByteBuffer.wrap(source.readBytes(0, SUPERBLOCK_SIZE)).order(ByteOrder.LITTLE_ENDIAN)
-            val magic = ByteArray(4).also { sb.get(0, it) }
+            val magic = sb.bytesAt(0, 4)
             if (magic[0] != 'N'.code.toByte() || magic[1] != 'U'.code.toByte() || magic[2] != 'P'.code.toByte()) {
                 throw SwitchFormatException("Not a NUP file (bad magic)")
             }
@@ -194,7 +204,7 @@ class Nup private constructor(
             if (headerVersion != 1) throw SwitchFormatException("NUP format version $headerVersion is not supported")
             val tocOffset = sb.getLong(8)
             val tocSize = sb.getLong(0x10)
-            val tocSha = ByteArray(32).also { sb.get(0x18, it) }
+            val tocSha = sb.bytesAt(0x18, 32)
             val blobOffset = sb.getLong(0x38)
             val fileSize = sb.getLong(0x40)
             val packageCount = sb.getInt(0x48)
@@ -232,7 +242,7 @@ class Nup private constructor(
             }
             if (toc.size < 0x30) throw SwitchFormatException("NUP TOC is too small")
             val tb = ByteBuffer.wrap(toc).order(ByteOrder.LITTLE_ENDIAN)
-            val tocMagic = ByteArray(4).also { tb.get(0, it) }
+            val tocMagic = tb.bytesAt(0, 4)
             if (tocMagic[0] != 'T'.code.toByte() || tocMagic[1] != 'O'.code.toByte() ||
                 tocMagic[2] != 'C'.code.toByte() || tocMagic[3] != 1.toByte()
             ) {
@@ -342,7 +352,7 @@ class Nup private constructor(
                 val size = tb.getLong(base + 8)
                 val extentOffset = tb.getLong(base + 0x10)
                 val extentSize = tb.getLong(base + 0x18)
-                val sha = ByteArray(32).also { tb.get(base + 0x20, it) }
+                val sha = tb.bytesAt(base + 0x20, 32)
                 val codec = tb.get(base + 0x40).toInt() and 0xFF
                 val codecFlags = tb.get(base + 0x41).toInt() and 0xFF
                 if (codec !in 0..1) throw SwitchFormatException("NUP file '$n' uses unsupported codec $codec")

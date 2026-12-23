@@ -17,7 +17,7 @@ internal class ZstdStreamSource(
 ) : RandomAccessSource {
     private var stream: InputStream? = null
     private var pos = 0L
-    private val skipBuf = ByteArray(1 shl 20)
+    private val skipBuf by lazy { ByteArray(1 shl 20) }
 
     private class SourceStream(val src: RandomAccessSource) : InputStream() {
         var p = 0L
@@ -60,6 +60,11 @@ internal class ZstdStreamSource(
                 pos += n
             }
             if (done == 0) throw SwitchFormatException("$what is truncated (or corrupt)")
+            if (pos >= size) {
+                // EOF: close now so a retained source holds no stream/buffer; a restart-read reopens.
+                stream?.runCatching { close() }
+                stream = null
+            }
             return done
         } catch (e: java.io.IOException) {
             // zstd reports corrupt/truncated data as an IOException; make it a user-presentable error and force a clean restart
