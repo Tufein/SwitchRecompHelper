@@ -8,3 +8,10 @@ local.properties
 *.keys
 .idea/
 *.iml
+*.nsz
+*.aab
+*.keystore
+*.jks
+.cxx/
+captures/
+.DS_Store
